@@ -1,0 +1,60 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.dakin'
+version = '1.0-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+application {
+    mainClass = 'com.dakin.java_agent.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+repositories {
+    mavenCentral()
+}
+
+jar {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    zip64 = true
+    manifest {
+        attributes 'Main-Class': application.mainClass.get()
+    }
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}
+
+dependencies {
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp-sse:4.12.0'
+    implementation platform('io.modelcontextprotocol.sdk:mcp-bom:0.17.2')
+    implementation 'io.modelcontextprotocol.sdk:mcp'
+    implementation 'io.modelcontextprotocol.sdk:mcp-json'
+
+    implementation 'org.commonmark:commonmark:0.24.0'
+    implementation 'org.commonmark:commonmark-ext-gfm-tables:0.24.0'
+    implementation 'cn.hutool:hutool-all:5.8.35'
+    implementation 'com.microsoft.playwright:playwright:1.52.0'
+    implementation 'org.openjfx:javafx-base:17.0.14:win'
+    implementation 'org.openjfx:javafx-graphics:17.0.14:win'
+    implementation 'org.openjfx:javafx-controls:17.0.14:win'
+    implementation 'org.openjfx:javafx-media:17.0.14:win'
+    implementation 'org.openjfx:javafx-swing:17.0.14:win'
+    implementation 'org.openjfx:javafx-web:17.0.14:win'
+
+    implementation 'com.formdev:flatlaf:3.7.1'
+
+}

@@ -1,0 +1,549 @@
+package com.dakin.java_agent.mcp.builtin;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.PathMatcher;
+import java.nio.file.Paths;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+import io.modelcontextprotocol.spec.McpSchema;
+import com.dakin.java_agent.mcp.McpTool;
+
+/**
+ * 内置文件系统 + 命令执行 MCP Provider。
+ * 提供文件读写、搜索和 shell 命令执行能力。
+ */
+public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
+
+    private static final String NAME = "FileSystem";
+    private static final Path PROJECT_DIR = Paths.get(System.getProperty("user.dir")).normalize().toAbsolutePath();
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // 生命周期
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    @Override
+    public String getName() {
+        return NAME;
+    }
+
+    @Override
+    public void init() {
+    }
+
+    @Override
+    public void close() {
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // 工具列表
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    @Override
+    public List<McpTool> listTools() {
+        List<McpTool> tools = new ArrayList<>();
+        tools.add(makeTool("file_read", "Read file contents with line numbers.",
+                schemaPathOffsetLimit("要读取的文件路径（相对于项目目录或绝对路径）", false, false)));
+
+        McpTool fileWrite = makeTool("file_write", "Create or overwrite a file inside the project.",
+                schemaTwo("path", "string", "要写入的文件路径（相对于项目目录。", true,
+                        "content", "string", "要写入的内容", true));
+        fileWrite.setRequiresApproval(true);
+        tools.add(fileWrite);
+
+        McpTool fileEdit = makeTool("file_edit", "Edit a file by replacing an exact string.",
+                schemaEdit());
+        fileEdit.setRequiresApproval(true);
+        tools.add(fileEdit);
+
+        tools.add(makeTool("file_glob", "Find files by glob pattern.",
+                schemaTwo("pattern", "string", "Glob 模式（如 **/*.java, src/**/*.ts。", true,
+                        "path", "string", "搜索的起始目录，默认为项目根目录", false)));
+        tools.add(makeTool("file_grep", "Search files with a regular expression.",
+                schemaGrep()));
+
+        McpTool bashExecute = makeTool("bash_execute", "Execute a shell command with timeout and safety checks.",
+                schemaBash());
+        bashExecute.setRequiresApproval(true);
+        tools.add(bashExecute);
+        return tools;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // 工具调用分发
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    @Override
+    public String callTool(String toolName, Map<String, Object> args) {
+        try {
+            return switch (toolName) {
+                case "file_read"    -> doFileRead(args);
+                case "file_write"   -> doFileWrite(args);
+                case "file_edit"    -> doFileEdit(args);
+                case "file_glob"    -> doFileGlob(args);
+                case "file_grep"    -> doFileGrep(args);
+                case "bash_execute" -> doBashExecute(args);
+                default             -> "错误: 未知工具: " + toolName;
+            };
+        } catch (SecurityException e) {
+            return "安全拦截: " + e.getMessage();
+        } catch (Exception e) {
+            return "执行失败: " + e.getMessage();
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // file_read
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doFileRead(Map<String, Object> args) throws IOException {
+        String pathStr = str(args, "path");
+        if (pathStr == null || pathStr.isBlank()) {
+            return "错误: path 参数不能为空";
+        }
+        Path filePath = resolvePath(pathStr);
+        if (!Files.exists(filePath)) {
+            return "错误: 文件不存。 " + filePath;
+        }
+        if (Files.isDirectory(filePath)) {
+            return "错误: 路径是目录，不是文件: " + filePath;
+        }
+        long size = Files.size(filePath);
+        if (size > 1_048_576) {
+        }
+
+        Number nOffset = num(args, "offset");
+        int offset = nOffset != null ? nOffset.intValue() : 0;
+        Number nLimit = num(args, "limit");
+        int limit = nLimit != null ? nLimit.intValue() : 0;
+        if (limit <= 0) limit = 2000;
+
+        List<String> allLines = Files.readAllLines(filePath);
+        int totalLines = allLines.size();
+
+        if (offset < 0) offset = 0;
+        int end = Math.min(offset + limit, allLines.size());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("文件: ").append(filePath).append("\n");
+        sb.append("总行。 ").append(totalLines);
+        if (offset > 0 || end < totalLines) {
+            sb.append(" (显示 ").append(offset + 1).append("-").append(end).append(")");
+        }
+        sb.append("\n\n");
+
+        for (int i = offset; i < end; i++) {
+            sb.append(String.format("%6d\t%s%n", i + 1, allLines.get(i)));
+        }
+        return sb.toString();
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // file_write
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doFileWrite(Map<String, Object> args) throws IOException {
+        String pathStr = str(args, "path");
+        String content = str(args, "content");
+        if (pathStr == null || pathStr.isBlank()) {
+            return "错误: path 参数不能为空";
+        }
+        if (content == null) {
+            return "错误: content 参数不能为空";
+        }
+
+        Path filePath = resolveAndValidateWrite(pathStr);
+        Files.createDirectories(filePath.getParent());
+        Files.writeString(filePath, content);
+        return "文件写入成功: " + filePath + " (" + content.length() + " bytes)";
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // file_edit
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doFileEdit(Map<String, Object> args) throws IOException {
+        String pathStr = str(args, "path");
+        String oldStr = str(args, "old_string");
+        String newStr = str(args, "new_string");
+        boolean replaceAll = bool(args, "replace_all");
+
+        if (pathStr == null || pathStr.isBlank()) return "错误: path 参数不能为空";
+        if (oldStr == null) return "错误: old_string 参数不能为空";
+        if (newStr == null) newStr = "";
+
+        Path filePath = resolveAndValidateWrite(pathStr);
+        if (!Files.exists(filePath)) {
+            return "错误: 文件不存。 " + filePath;
+        }
+
+        String content = Files.readString(filePath);
+        if (!content.contains(oldStr)) {
+            return "错误: 在文件中未找到指定的 old_string。请确认字符串内容与文件中完全一致（包括空白字符）。";
+        }
+
+        int count;
+        String newContent;
+        if (replaceAll) {
+            newContent = content.replace(oldStr, newStr);
+            count = 0;
+            int idx = 0;
+            String temp = content;
+            while ((idx = temp.indexOf(oldStr)) >= 0) {
+                count++;
+                temp = temp.substring(idx + oldStr.length());
+            }
+        } else {
+            int idx = content.indexOf(oldStr);
+            newContent = content.substring(0, idx) + newStr + content.substring(idx + oldStr.length());
+            count = 1;
+        }
+
+        Files.writeString(filePath, newContent);
+        return "文件编辑成功: " + filePath + "，替换了 " + count + " 处。";
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // file_glob
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doFileGlob(Map<String, Object> args) throws IOException {
+        String pattern = str(args, "pattern");
+        String basePathStr = str(args, "path");
+
+        if (pattern == null || pattern.isBlank()) {
+            return "错误: pattern 参数不能为空";
+        }
+
+        Path baseDir = (basePathStr != null && !basePathStr.isBlank())
+                ? resolvePath(basePathStr) : PROJECT_DIR;
+        if (!Files.isDirectory(baseDir)) {
+            return "错误: 目录不存。 " + baseDir;
+        }
+
+        String globPattern = pattern;
+        if (!pattern.startsWith("**") && !pattern.startsWith("*") && !pattern.startsWith("?")) {
+            globPattern = "**/" + pattern;
+        }
+
+        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + globPattern);
+        List<Path> matches = new ArrayList<>();
+        int maxResults = 500;
+
+        Files.walkFileTree(baseDir, EnumSet.of(FileVisitOption.FOLLOW_LINKS), 10, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                Path relative = baseDir.relativize(file);
+                if (matcher.matches(relative) || matcher.matches(file)) {
+                    matches.add(file);
+                    if (matches.size() >= maxResults) return FileVisitResult.TERMINATE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                return FileVisitResult.SKIP_SUBTREE;
+            }
+        });
+
+        matches.sort((a, b) -> {
+            try {
+                return Long.compare(Files.getLastModifiedTime(b).toMillis(),
+                        Files.getLastModifiedTime(a).toMillis());
+            } catch (IOException e) {
+                return 0;
+            }
+        });
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("匹配 ").append(matches.size()).append(" 个文。");
+        if (matches.size() >= maxResults) sb.append(" (结果已截断，最多显。").append(maxResults).append(" 。");
+        sb.append(":\n");
+        for (Path p : matches) {
+            sb.append(baseDir.relativize(p)).append("\n");
+        }
+        return sb.toString();
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // file_grep
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doFileGrep(Map<String, Object> args) throws IOException {
+        String patternStr = str(args, "pattern");
+        String basePathStr = str(args, "path");
+        String outputMode = str(args, "output_mode", "files_with_matches");
+        boolean caseInsensitive = bool(args, "-i");
+        Number nHeadLimit = num(args, "head_limit");
+        int headLimit = nHeadLimit != null ? nHeadLimit.intValue() : 0;
+
+        if (patternStr == null || patternStr.isBlank()) {
+            return "错误: pattern 参数不能为空";
+        }
+        if (headLimit <= 0) headLimit = 250;
+
+        Path baseDir = (basePathStr != null && !basePathStr.isBlank())
+                ? resolvePath(basePathStr) : PROJECT_DIR;
+
+        Pattern regex;
+        try {
+            int flags = caseInsensitive ? Pattern.CASE_INSENSITIVE : 0;
+            regex = Pattern.compile(patternStr, flags);
+        } catch (PatternSyntaxException e) {
+            return "错误: 正则表达式语法错。 " + e.getMessage();
+        }
+
+        List<Path> filesToSearch = new ArrayList<>();
+        if (Files.isDirectory(baseDir)) {
+            Files.walkFileTree(baseDir, EnumSet.noneOf(FileVisitOption.class), 20, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    try {
+                        if (Files.size(file) > 1_048_576) return FileVisitResult.CONTINUE;
+                    } catch (IOException e) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    filesToSearch.add(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+            });
+        } else if (Files.isRegularFile(baseDir)) {
+            filesToSearch.add(baseDir);
+        } else {
+            return "错误: 路径不存。 " + baseDir;
+        }
+
+        int totalMatches = 0;
+        StringBuilder sb = new StringBuilder();
+        boolean isContentMode = "content".equals(outputMode);
+
+        outer:
+        for (Path file : filesToSearch) {
+            try {
+                List<String> lines = Files.readAllLines(file);
+                boolean fileHasMatch = false;
+                StringBuilder fileContent = new StringBuilder();
+
+                for (int i = 0; i < lines.size(); i++) {
+                    if (regex.matcher(lines.get(i)).find()) {
+                        totalMatches++;
+                        fileHasMatch = true;
+                        if (isContentMode) {
+                            fileContent.append(String.format("  %d: %s%n", i + 1, lines.get(i)));
+                            if (totalMatches >= headLimit) break outer;
+                        } else if ("count".equals(outputMode)) {
+                            // count per file later
+                        } else {
+                            sb.append(baseDir.relativize(file)).append("\n");
+                            continue outer;
+                        }
+                    }
+                }
+
+                if (isContentMode && fileHasMatch) {
+                    sb.append(baseDir.relativize(file)).append(":\n");
+                    sb.append(fileContent);
+                } else if ("count".equals(outputMode) && fileHasMatch) {
+                    long fileCount = lines.stream().filter(l -> regex.matcher(l).find()).count();
+                    sb.append(baseDir.relativize(file)).append(": ").append(fileCount).append(" matches\n");
+                }
+            } catch (IOException e) {
+                // skip unreadable files
+            }
+        }
+
+        if (totalMatches == 0) {
+            return "未找到匹。\"" + patternStr + "\" 的文件。";
+        }
+
+        String prefix = isContentMode ? "Found " + totalMatches + " matches"
+                : "Found matching files (" + totalMatches + " matches";
+        if (totalMatches >= headLimit && isContentMode) prefix += " (结果已截。";
+        return prefix + ":\n" + sb;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // bash_execute
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private String doBashExecute(Map<String, Object> args) throws IOException, InterruptedException {
+        String command = str(args, "command");
+        Number nTimeout = num(args, "timeout");
+        int timeout = nTimeout != null ? nTimeout.intValue() : 0;
+        @SuppressWarnings("unused")
+        String description = str(args, "description");
+
+        if (command == null || command.isBlank()) {
+            return "错误: command 参数不能为空";
+        }
+        if (timeout <= 0) timeout = 120_000;
+        if (timeout > 600_000) timeout = 600_000;
+
+        String checkResult = securityCheck(command);
+        if (checkResult != null) {
+            return checkResult;
+        }
+
+
+        String os = System.getProperty("os.name", "").toLowerCase();
+        String[] cmdArray;
+        if (os.contains("win")) {
+            cmdArray = new String[]{"cmd", "/c", command};
+        } else {
+            cmdArray = new String[]{"bash", "-c", command};
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(cmdArray);
+        pb.directory(PROJECT_DIR.toFile());
+        pb.redirectErrorStream(true);
+
+        Process process = pb.start();
+        boolean finished = process.waitFor(timeout, TimeUnit.MILLISECONDS);
+
+        if (!finished) {
+            process.destroyForcibly();
+            return "错误: 命令执行超时 (" + timeout + "ms): " + command;
+        }
+
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int exitCode = process.exitValue();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("退出码: ").append(exitCode).append("\n");
+        if (!output.isEmpty()) {
+            if (output.length() > 50_000) {
+                sb.append(output, 0, 50_000).append("\n... (输出已截断，。").append(output.length()).append(" bytes)");
+            } else {
+                sb.append(output);
+            }
+        }
+        return sb.toString();
+    }
+
+    private String securityCheck(String command) {
+        String lower = command.toLowerCase().trim();
+
+        if (lower.contains(":(){ :|:& };:")) {
+            throw new SecurityException("禁止执行 fork bomb");
+        }
+
+        if ((lower.contains("rm ") || lower.contains("del ")) &&
+                (lower.contains("-rf") || lower.contains("/s")) &&
+                (lower.contains(" /") || lower.contains(" ~") || lower.contains("/*") || lower.contains("\\*"))) {
+            throw new SecurityException("禁止递归删除根目录或用户目录: " + command);
+        }
+
+        if (lower.matches(".*\\bformat\\b.*[a-z]:.*")) {
+            throw new SecurityException("禁止格式化磁盘操。 " + command);
+        }
+
+        if (lower.contains("dd ") && lower.contains("of=/dev/")) {
+            throw new SecurityException("禁止 dd 写入块设。 " + command);
+        }
+
+        if (lower.matches(".*\\b(shutdown|reboot|halt|poweroff|init\\s+[06])\\b.*")) {
+            throw new SecurityException("禁止系统关机/重启命令: " + command);
+        }
+
+        return null;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // 路径工具
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private static Path resolvePath(String pathStr) {
+        Path p = Paths.get(pathStr);
+        if (p.isAbsolute()) {
+            return p.normalize();
+        }
+        return PROJECT_DIR.resolve(p).normalize();
+    }
+
+    private static Path resolveAndValidateWrite(String pathStr) {
+        return resolvePath(pathStr);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════。
+    // FileSystem 专用。Schema 构建方法
+    // ══════════════════════════════════════════════════════════════════════════。
+
+    private static McpSchema.JsonSchema schemaPathOffsetLimit(String pathDesc, boolean pathRequired,
+                                                               boolean offsetRequired) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("path", propMap("string", pathDesc));
+        props.put("offset", propMap("number", "起始行号。-based），默认 0"));
+        props.put("limit", propMap("number", "读取的最大行数，默认 2000"));
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("type", "object");
+        map.put("properties", props);
+        List<String> req = new ArrayList<>();
+        if (pathRequired) req.add("path");
+        if (offsetRequired) req.add("offset");
+        if (!req.isEmpty()) map.put("required", req);
+        return toSchema(map);
+    }
+
+    private static McpSchema.JsonSchema schemaEdit() {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("path", propMap("string", "要编辑的文件路径（相对于项目目录。"));
+        props.put("old_string", propMap("string", "要被替换的原始字符串"));
+        props.put("new_string", propMap("string", "替换后的新字符串"));
+        props.put("replace_all", propMap("boolean", "是否替换所有匹配项，默。false"));
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("type", "object");
+        map.put("properties", props);
+        map.put("required", List.of("path", "old_string", "new_string"));
+        return toSchema(map);
+    }
+
+    private static McpSchema.JsonSchema schemaGrep() {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("pattern", propMap("string", "正则表达式搜索模。"));
+        props.put("path", propMap("string", "搜索路径（文件或目录），默认为项目根目录"));
+        Map<String, Object> outputModeProps = new LinkedHashMap<>();
+        outputModeProps.put("type", "string");
+        outputModeProps.put("description", "Output mode: content, files_with_matches, or count");
+        outputModeProps.put("enum", List.of("content", "files_with_matches", "count"));
+        props.put("output_mode", outputModeProps);
+        props.put("-i", propMap("boolean", "是否忽略大小写，默认 false"));
+        props.put("head_limit", propMap("number", "输出上限，默。250"));
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("type", "object");
+        map.put("properties", props);
+        map.put("required", List.of("pattern"));
+        return toSchema(map);
+    }
+
+    private static McpSchema.JsonSchema schemaBash() {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("command", propMap("string", "要执行的 shell 命令"));
+        props.put("timeout", propMap("number", "超时时间（毫秒），默。120000 (2分钟)，最。600000 (10分钟)"));
+        props.put("description", propMap("string", "命令用途描述（用于权限审批。"));
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("type", "object");
+        map.put("properties", props);
+        map.put("required", List.of("command"));
+        return toSchema(map);
+    }
+}
