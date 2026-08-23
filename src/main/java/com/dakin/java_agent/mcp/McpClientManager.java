@@ -1,6 +1,8 @@
 package com.dakin.java_agent.mcp;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +40,16 @@ public class McpClientManager {
     private final Map<String, String> builtinToolToProvider = new ConcurrentHashMap<>();
     private final Map<String, Boolean> toolApprovalRequired = new ConcurrentHashMap<>();
     private volatile String lastError;
+    private final Path workspace;
+
+    public McpClientManager() {
+        this(".");
+    }
+
+    public McpClientManager(String workspace) {
+        String value = workspace == null || workspace.isBlank() ? "." : workspace;
+        this.workspace = Paths.get(value).toAbsolutePath().normalize();
+    }
 
     /**
      * 根据配置连接所有启用的 MCP Server。
@@ -86,7 +98,7 @@ public class McpClientManager {
             return new PlaywrightBuiltinMcpProvider();
         }
         if ("filesystem".equals(cfg.getBuiltinType())) {
-            return new FileSystemBuiltinMcpProvider();
+            return new FileSystemBuiltinMcpProvider(workspace);
         }
         throw new IllegalArgumentException("未知的内。Provider 类型: " + cfg.getBuiltinType());
     }

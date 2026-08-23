@@ -30,7 +30,18 @@ import com.dakin.java_agent.mcp.McpTool;
 public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
 
     private static final String NAME = "FileSystem";
-    private static final Path PROJECT_DIR = Paths.get(System.getProperty("user.dir")).normalize().toAbsolutePath();
+    private final Path projectDir;
+
+    public FileSystemBuiltinMcpProvider() {
+        this(Paths.get(System.getProperty("user.dir", ".")));
+    }
+
+    public FileSystemBuiltinMcpProvider(Path projectDir) {
+        if (projectDir == null) {
+            throw new IllegalArgumentException("工作区不能为空");
+        }
+        this.projectDir = projectDir.toAbsolutePath().normalize();
+    }
 
     // ══════════════════════════════════════════════════════════════════════════。
     // 生命周期
@@ -57,7 +68,7 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
     public List<McpTool> listTools() {
         List<McpTool> tools = new ArrayList<>();
         tools.add(makeTool("file_read", "Read file contents with line numbers.",
-                schemaPathOffsetLimit("要读取的文件路径（相对于项目目录或绝对路径）", false, false)));
+                schemaPathOffsetLimit("要读取的文件路径（必须位于 Agent 工作区内）", false, false)));
 
         McpTool fileWrite = makeTool("file_write", "Create or overwrite a file inside the project.",
                 schemaTwo("path", "string", "要写入的文件路径（相对于项目目录。", true,
@@ -124,6 +135,7 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
         }
         long size = Files.size(filePath);
         if (size > 1_048_576) {
+            return "错误: 文件超过 1 MiB 读取上限: " + filePath;
         }
 
         Number nOffset = num(args, "offset");
@@ -230,7 +242,7 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
         }
 
         Path baseDir = (basePathStr != null && !basePathStr.isBlank())
-                ? resolvePath(basePathStr) : PROJECT_DIR;
+                ? resolvePath(basePathStr) : projectDir;
         if (!Files.isDirectory(baseDir)) {
             return "错误: 目录不存。 " + baseDir;
         }
@@ -244,7 +256,7 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
         List<Path> matches = new ArrayList<>();
         int maxResults = 500;
 
-        Files.walkFileTree(baseDir, EnumSet.of(FileVisitOption.FOLLOW_LINKS), 10, new SimpleFileVisitor<Path>() {
+        Files.walkFileTree(baseDir, EnumSet.noneOf(FileVisitOption.class), 10, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                 Path relative = baseDir.relativize(file);
@@ -298,7 +310,7 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
         if (headLimit <= 0) headLimit = 250;
 
         Path baseDir = (basePathStr != null && !basePathStr.isBlank())
-                ? resolvePath(basePathStr) : PROJECT_DIR;
+                ? resolvePath(basePathStr) : projectDir;
 
         Pattern regex;
         try {
@@ -414,7 +426,10 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
         }
 
         ProcessBuilder pb = new ProcessBuilder(cmdArray);
-        pb.directory(PROJECT_DIR.toFile());
+        if (!Files.isDirectory(projectDir)) {
+            return "错误: 工作区不存在或不是目录: " + projectDir;
+        }
+        pb.directory(projectDir.toFile());
         pb.redirectErrorStream(true);
 
         Process process = pb.start();
@@ -472,16 +487,36 @@ public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
     // 路径工具
     // ══════════════════════════════════════════════════════════════════════════。
 
-    private static Path resolvePath(String pathStr) {
+    private Path resolvePath(String pathStr) {
         Path p = Paths.get(pathStr);
-        if (p.isAbsolute()) {
-            return p.normalize();
+        Path resolved = p.isAbsolute() ? p.normalize() : projectDir.resolve(p).normalize();
+        if (!resolved.startsWith(projectDir)) {
+            throw new SecurityException("路径超出工作区: " + pathStr);
         }
-        return PROJECT_DIR.resolve(p).normalize();
+        validateRealPath(resolved, pathStr);
+        return resolved;
     }
 
-    private static Path resolveAndValidateWrite(String pathStr) {
+    private Path resolveAndValidateWrite(String pathStr) {
         return resolvePath(pathStr);
+    }
+
+    private void validateRealPath(Path resolved, String original) {
+        try {
+            Path existing = resolved;
+            while (existing != null && !Files.exists(existing)) {
+                existing = existing.getParent();
+            }
+            if (existing != null) {
+                Path realRoot = projectDir.toRealPath();
+                Path realExisting = existing.toRealPath();
+                if (!realExisting.startsWith(realRoot)) {
+                    throw new SecurityException("路径通过符号链接超出工作区: " + original);
+                }
+            }
+        } catch (IOException e) {
+            throw new SecurityException("无法验证路径: " + original);
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════════。

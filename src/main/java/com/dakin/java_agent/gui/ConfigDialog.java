@@ -24,12 +24,14 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.JPasswordField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingWorker;
 import javax.swing.border.EmptyBorder;
@@ -42,6 +44,8 @@ import okhttp3.Response;
 import com.dakin.java_agent.config.Config;
 import com.dakin.java_agent.config.ModelConfig;
 import com.dakin.java_agent.config.Protocol;
+import com.dakin.java_agent.config.EndpointResolver;
+import com.dakin.java_agent.config.SecretResolver;
 import com.dakin.java_agent.util.JsonUtils;
 
 /**
@@ -59,10 +63,11 @@ public class ConfigDialog {
     private JTextField nameField;
     private JComboBox<Protocol> protocolBox;
     private JTextField modelField;
-    private JTextField apiKeyField;
+    private JPasswordField apiKeyField;
     private JTextField baseUrlField;
     private JCheckBox streamCheck;
     private JButton testButton;
+    private JTextField workspaceField;
 
     private boolean saved = false;
 
@@ -84,7 +89,7 @@ public class ConfigDialog {
 
         dialog.setContentPane(root);
         dialog.pack();
-        dialog.setSize(600, 400);
+        dialog.setSize(700, 450);
         dialog.setLocationRelativeTo(owner);
 
         if (!modelList.isEmpty()) {
@@ -142,9 +147,16 @@ public class ConfigDialog {
         nameField = new JTextField();
         protocolBox = new JComboBox<>(Protocol.values());
         modelField = new JTextField();
-        apiKeyField = new JTextField();
+        apiKeyField = new JPasswordField();
+        apiKeyField.setToolTipText("可留空，或使用 env:OPENAI_API_KEY / ${OPENAI_API_KEY}");
         baseUrlField = new JTextField();
         streamCheck = new JCheckBox("流式输出");
+        workspaceField = new JTextField(config.getWorkspace());
+        JButton workspaceButton = new JButton("选择...");
+        workspaceButton.addActionListener(e -> chooseWorkspace());
+        JPanel workspacePanel = new JPanel(new BorderLayout(5, 0));
+        workspacePanel.add(workspaceField, BorderLayout.CENTER);
+        workspacePanel.add(workspaceButton, BorderLayout.EAST);
 
         testButton = new JButton("检测连通");
         testButton.addActionListener(e -> testConnection());
@@ -160,15 +172,16 @@ public class ConfigDialog {
         addFormRow(form, gbc, 2, "Base URL:", baseUrlField);
         addFormRow(form, gbc, 3, "API Key:", apiKeyField);
         addFormRow(form, gbc, 4, "模型名称:", modelField);
+        addFormRow(form, gbc, 5, "Agent 工作区:", workspacePanel);
 
-        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2;
+        gbc.gridx = 0; gbc.gridy = 6; gbc.gridwidth = 2;
         form.add(streamCheck, gbc);
 
-        gbc.gridy = 6;
+        gbc.gridy = 7;
         form.add(testButton, gbc);
 
         // spacer
-        gbc.gridy = 7; gbc.weighty = 1.0; gbc.fill = GridBagConstraints.VERTICAL;
+        gbc.gridy = 8; gbc.weighty = 1.0; gbc.fill = GridBagConstraints.VERTICAL;
         form.add(Box.createVerticalGlue(), gbc);
 
         JPanel box = new JPanel(new BorderLayout());
@@ -183,6 +196,15 @@ public class ConfigDialog {
 
         gbc.gridx = 1; gbc.weightx = 1.0; gbc.fill = GridBagConstraints.HORIZONTAL;
         form.add(field, gbc);
+    }
+
+    private void chooseWorkspace() {
+        JFileChooser chooser = new JFileChooser(workspaceField.getText().trim());
+        chooser.setDialogTitle("选择 Agent 工作区");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showOpenDialog(dialog) == JFileChooser.APPROVE_OPTION) {
+            workspaceField.setText(chooser.getSelectedFile().getAbsolutePath());
+        }
     }
 
     private JPanel buildButtonPanel() {
@@ -214,7 +236,7 @@ public class ConfigDialog {
             selectedModel.setName(nameField.getText().trim());
             selectedModel.setProtocol((Protocol) protocolBox.getSelectedItem());
             selectedModel.setModel(modelField.getText().trim());
-            selectedModel.setApiKey(apiKeyField.getText().trim());
+            selectedModel.setApiKey(new String(apiKeyField.getPassword()).trim());
             selectedModel.setBaseUrl(baseUrlField.getText().trim());
             selectedModel.setStream(streamCheck.isSelected());
             int idx = modelList.indexOf(selectedModel);
@@ -321,7 +343,8 @@ public class ConfigDialog {
     private String doTestConnection(ModelConfig mc) {
         try {
             ObjectMapper mapper = JsonUtils.MAPPER;
-            String endpoint = buildEndpoint(mc.getBaseUrl(), mc.getProtocol());
+            String endpoint = EndpointResolver.resolve(mc.getBaseUrl(), mc.getProtocol());
+            String apiKey = SecretResolver.resolve(mc.getApiKey());
 
             String bodyStr, authHeader, authValue;
             if (mc.getProtocol() == Protocol.OPENAI) {
@@ -332,7 +355,7 @@ public class ConfigDialog {
                 reqBody.set("messages", messages);
                 bodyStr = reqBody.toString();
                 authHeader = "Authorization";
-                authValue = "Bearer " + mc.getApiKey();
+                authValue = "Bearer " + apiKey;
             } else {
                 ArrayNode messages = mapper.createArrayNode();
                 messages.add(mapper.createObjectNode().put("role", "user").put("content", "hi"));
@@ -342,14 +365,17 @@ public class ConfigDialog {
                 reqBody.set("messages", messages);
                 bodyStr = reqBody.toString();
                 authHeader = "x-api-key";
-                authValue = mc.getApiKey();
+                authValue = apiKey;
             }
 
             Request.Builder builder = new Request.Builder()
                     .url(endpoint)
                     .header("Content-Type", "application/json")
-                    .header(authHeader, authValue)
                     .post(RequestBody.create(bodyStr, MediaType.get("application/json; charset=utf-8")));
+
+            if (!apiKey.isBlank()) {
+                builder.header(authHeader, authValue);
+            }
 
             if (mc.getProtocol() == Protocol.ANTHROPIC) {
                 builder.header("anthropic-version", "2023-06-01");
@@ -378,24 +404,26 @@ public class ConfigDialog {
         }
     }
 
-    private String buildEndpoint(String baseUrl, Protocol protocol) {
-        String endpoint = baseUrl.trim();
-        if (!endpoint.endsWith("/")) endpoint += "/";
-        if (!endpoint.contains("/v1/") && !endpoint.endsWith("/v1")) endpoint += "v1/";
-        endpoint += (protocol == Protocol.OPENAI) ? "chat/completions" : "messages";
-        return endpoint;
-    }
-
     private String validateModel(ModelConfig mc) {
         if (mc.getName().isEmpty()) return "配置名称不能为空";
         if (mc.getModel().isEmpty()) return "模型名称不能为空";
-        if (mc.getApiKey().isEmpty()) return "API Key 不能为空";
         if (mc.getBaseUrl().isEmpty()) return "Base URL 不能为空";
+        try {
+            EndpointResolver.resolve(mc.getBaseUrl(), mc.getProtocol());
+            SecretResolver.resolve(mc.getApiKey());
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
         return null;
     }
 
     private void saveConfig() {
         saveFormToCurrentModel();
+        String workspace = workspaceField.getText().trim();
+        if (workspace.isEmpty() || !java.nio.file.Files.isDirectory(java.nio.file.Paths.get(workspace))) {
+            JOptionPane.showMessageDialog(dialog, "Agent 工作区必须是已存在的目录", "配置不完整", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         for (int i = 0; i < modelList.size(); i++) {
             for (int j = i + 1; j < modelList.size(); j++) {
                 if (modelList.get(i).getName().equals(modelList.get(j).getName())) {
@@ -414,6 +442,7 @@ public class ConfigDialog {
 
         config.getModels().clear();
         config.getModels().addAll(modelList);
+        config.setWorkspace(java.nio.file.Paths.get(workspace).toAbsolutePath().normalize().toString());
         if (modelList.isEmpty()) {
             config.setActiveModel("");
         } else {

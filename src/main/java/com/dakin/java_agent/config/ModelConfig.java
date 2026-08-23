@@ -33,7 +33,6 @@ public class ModelConfig {
         return name != null && !name.isEmpty()
                 && protocol != null
                 && model != null && !model.isEmpty()
-                && apiKey != null && !apiKey.isEmpty()
                 && baseUrl != null && !baseUrl.isEmpty();
     }
 

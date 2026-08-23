@@ -18,6 +18,8 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -44,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.imageio.ImageIO;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
@@ -112,14 +115,13 @@ public class MainWindow {
     private JButton sendButton;
     private JButton imageButton;
     private JComboBox<String> modelCombo;
-    private JComboBox<String> systemPromptCombo;
     private JLabel statusLabel;
     private McpClientManager mcpClientManager;
     private JSplitPane splitPane;
     private JButton dividerBtn;
     private JPanel leftExpanded;
     private boolean leftCollapsed = false;
-    private static final int LEFT_EXPANDED_WIDTH = 220;
+    private static final int LEFT_EXPANDED_WIDTH = 260;
 
     private volatile boolean isWaiting = false;
     private boolean suppressSessionSelection = false;
@@ -146,7 +148,7 @@ public class MainWindow {
         config = Config.load();
         sessions = new ArrayList<>();
 
-        mcpClientManager = new McpClientManager();
+        mcpClientManager = new McpClientManager(config.getWorkspace());
         agent.setMcpClientManager(mcpClientManager);
     }
 
@@ -187,6 +189,8 @@ public class MainWindow {
         splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftExpanded, rightPanel);
         splitPane.setDividerLocation(LEFT_EXPANDED_WIDTH);
         splitPane.setResizeWeight(0.0);
+        splitPane.setDividerSize(1);
+        splitPane.setBorder(null);
 
         // 分隔线切换按。
         dividerBtn = new JButton("\u00AB");
@@ -228,7 +232,8 @@ public class MainWindow {
 
         frame.setLayout(new BorderLayout());
         frame.add(centerPane, BorderLayout.CENTER);
-        frame.setSize(1000, 700);
+        frame.setMinimumSize(new Dimension(900, 620));
+        frame.setSize(1180, 780);
         frame.setLocationRelativeTo(null);
 
         frame.setVisible(true);
@@ -256,6 +261,7 @@ public class MainWindow {
      */
     private JMenuBar createMenuBar() {
         JMenuBar menuBar = new JMenuBar();
+        menuBar.setBorder(new EmptyBorder(3, 8, 3, 8));
 
         JMenu fileMenu = new JMenu("文件");
         JMenuItem newSessionItem = new JMenuItem("新建会话");
@@ -271,13 +277,9 @@ public class MainWindow {
         modelConfigItem.addActionListener(e -> showConfigDialog());
         JMenuItem mcpConfigItem = new JMenuItem("MCP");
         mcpConfigItem.addActionListener(e -> showMcpConfigDialog());
-        JMenuItem spConfigItem = new JMenuItem("系统提示词");
-        spConfigItem.addActionListener(e -> showSystemPromptDialog());
         configMenu.add(modelConfigItem);
         configMenu.addSeparator();
         configMenu.add(mcpConfigItem);
-        configMenu.addSeparator();
-        configMenu.add(spConfigItem);
 
         menuBar.add(fileMenu);
         menuBar.add(configMenu);
@@ -291,6 +293,9 @@ public class MainWindow {
         sessionListModel = new DefaultListModel<>();
         sessionListView = new JList<>(sessionListModel);
         sessionListView.setCellRenderer(new SessionCellRenderer());
+        sessionListView.setBackground(UiTheme.SIDEBAR);
+        sessionListView.setFixedCellHeight(42);
+        sessionListView.setBorder(new EmptyBorder(2, 8, 8, 8));
         sessionListView.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         sessionListView.addListSelectionListener(this::onSessionSelectionChanged);
         // 右键菜单
@@ -298,8 +303,8 @@ public class MainWindow {
 
         // ── 模型选择 ──
         JLabel modelLabel = new JLabel("模型");
-        modelLabel.setFont(new Font("Monospaced", Font.PLAIN, 11));
-        modelLabel.setForeground(Color.GRAY);
+        modelLabel.setFont(modelLabel.getFont().deriveFont(Font.BOLD, 11f));
+        modelLabel.setForeground(UiTheme.MUTED);
         modelCombo = new JComboBox<>();
         modelCombo.addActionListener(e -> {
             String selected = (String) modelCombo.getSelectedItem();
@@ -318,62 +323,40 @@ public class MainWindow {
         modelBox.add(modelLabel);
         modelBox.add(modelCombo);
 
-        // ── 系统提示词选择 ──
-        JLabel promptLabel = new JLabel("系统提示词");
-        promptLabel.setFont(new Font("Monospaced", Font.PLAIN, 11));
-        promptLabel.setForeground(Color.GRAY);
-        systemPromptCombo = new JComboBox<>();
-        refreshSystemPromptCombo();
-        systemPromptCombo.addActionListener(e -> {
-            String selected = (String) systemPromptCombo.getSelectedItem();
-            if (selected == null || currentSession == null) return;
-            if ("无".equals(selected)) {
-                currentSession.setSystemPrompt(null);
-            } else {
-                for (SystemPromptConfig sp : config.getSystemPrompts()) {
-                    if (sp.getName().equals(selected)) {
-                        currentSession.setSystemPrompt(sp.getPrompt());
-                        break;
-                    }
-                }
-            }
-        });
-
-        JPanel promptBox = new JPanel();
-        promptBox.setLayout(new BoxLayout(promptBox, BoxLayout.Y_AXIS));
-        promptBox.add(promptLabel);
-        promptBox.add(systemPromptCombo);
-
         // ── 新建会话 ──
         JButton newSessionBtn = new JButton("+ 新建会话");
+        UiTheme.primary(newSessionBtn);
         newSessionBtn.setFocusable(false);
         newSessionBtn.addActionListener(e -> createNewSession());
         newSessionBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, newSessionBtn.getPreferredSize().height));
 
         // ── 会话记录标题 ──
         JLabel title = new JLabel("会话记录");
-        title.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        title.setForeground(Color.GRAY);
-        title.setBorder(new EmptyBorder(4, 6, 4, 6));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 12f));
+        title.setForeground(UiTheme.MUTED);
+        title.setBorder(new EmptyBorder(10, 4, 5, 4));
 
         JPanel topBar = new JPanel();
         topBar.setLayout(new BoxLayout(topBar, BoxLayout.Y_AXIS));
-        topBar.setBorder(new EmptyBorder(6, 6, 4, 6));
+        topBar.setBackground(UiTheme.SIDEBAR);
+        modelBox.setBackground(UiTheme.SIDEBAR);
+        topBar.setBorder(new EmptyBorder(16, 14, 6, 14));
+        JLabel brand = new JLabel("◆  JavaAgent");
+        brand.setFont(brand.getFont().deriveFont(Font.BOLD, 19f));
+        brand.setForeground(UiTheme.TEXT);
+        topBar.add(brand);
+        topBar.add(Box.createVerticalStrut(18));
         topBar.add(modelBox);
-        topBar.add(Box.createVerticalStrut(2));
-        topBar.add(promptBox);
-        topBar.add(Box.createVerticalStrut(4));
-        topBar.add(new JSeparator());
-        topBar.add(Box.createVerticalStrut(2));
+        topBar.add(Box.createVerticalStrut(14));
         topBar.add(newSessionBtn);
-        topBar.add(Box.createVerticalStrut(2));
-        topBar.add(new JSeparator());
-        topBar.add(Box.createVerticalStrut(2));
         topBar.add(title);
 
         JScrollPane sessionScroll = new JScrollPane(sessionListView);
+        sessionScroll.setBorder(null);
+        sessionScroll.getViewport().setBackground(UiTheme.SIDEBAR);
 
         leftExpanded = new JPanel(new BorderLayout());
+        leftExpanded.setBackground(UiTheme.SIDEBAR);
         leftExpanded.add(topBar, BorderLayout.NORTH);
         leftExpanded.add(sessionScroll, BorderLayout.CENTER);
         leftExpanded.setPreferredSize(new Dimension(LEFT_EXPANDED_WIDTH, 0));
@@ -443,10 +426,19 @@ public class MainWindow {
 
         // 输入。
         inputField = new JTextArea(3, 0);
-        inputField.setFont(new Font("Monospaced", Font.PLAIN, 14));
+        inputField.setFont(new Font("Microsoft YaHei UI", Font.PLAIN, 14));
+        inputField.setOpaque(false);
+        inputField.setForeground(UiTheme.TEXT);
+        inputField.setBorder(new EmptyBorder(8, 6, 5, 6));
+        inputField.putClientProperty("JTextField.placeholderText", "输入任务、问题或下一步操作…");
         inputField.setLineWrap(true);
         inputField.setWrapStyleWord(true);
         JScrollPane inputScroll = new JScrollPane(inputField);
+        inputScroll.setOpaque(false);
+        inputScroll.getViewport().setOpaque(false);
+        inputScroll.setBorder(null);
+        inputScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        inputScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
         inputField.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
@@ -491,7 +483,9 @@ public class MainWindow {
         });
 
         // 发送按。
-        sendButton = new JButton("发送");
+        sendButton = new JButton("发送  ↑");
+        sendButton.setPreferredSize(new Dimension(82, 34));
+        UiTheme.primary(sendButton);
         sendButton.setEnabled(false);
         sendButton.addActionListener(e -> {
             if (isWaiting) {
@@ -506,85 +500,88 @@ public class MainWindow {
         });
 
         // 图片按钮
-        imageButton = new JButton("\uD83D\uDCC1");
+        imageButton = new JButton("＋  图片");
         imageButton.setToolTipText("选择图片");
+        imageButton.setPreferredSize(new Dimension(76, 32));
+        UiTheme.subtle(imageButton);
         imageButton.setFocusable(false);
         imageButton.addActionListener(e -> chooseImages());
 
         // 状态标。
         statusLabel = new JLabel("当前模型: (未设置)");
-        statusLabel.setFont(new Font("Monospaced", Font.PLAIN, 14));
-        statusLabel.setForeground(Color.DARK_GRAY);
-        statusLabel.setBorder(new EmptyBorder(5, 10, 0, 10));
+        statusLabel.setFont(statusLabel.getFont().deriveFont(Font.PLAIN, 11f));
+        statusLabel.setForeground(UiTheme.MUTED);
+        statusLabel.setBorder(new EmptyBorder(2, 22, 7, 22));
 
         // 图片预览面板
         imagePreviewPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
+        imagePreviewPanel.setOpaque(false);
         imagePreviewPanel.setVisible(false);
 
-        // 输入。
-        JPanel inputRow = new JPanel(new BorderLayout(5, 0));
-        inputRow.setBorder(new EmptyBorder(10, 10, 10, 10));
-        inputRow.add(imageButton, BorderLayout.WEST);
-        inputRow.add(inputScroll, BorderLayout.CENTER);
-        inputRow.add(sendButton, BorderLayout.EAST);
+        RoundedPanel composerCard = new RoundedPanel(new BorderLayout(0, 2), 20);
+        composerCard.setBorder(new EmptyBorder(6, 10, 8, 10));
+        inputField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                composerCard.setFocused(true);
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                composerCard.setFocused(false);
+            }
+        });
+
+        JPanel actionBar = new JPanel(new BorderLayout(10, 0));
+        actionBar.setOpaque(false);
+        JLabel shortcutHint = new JLabel("Enter 发送  ·  Shift + Enter 换行");
+        shortcutHint.setFont(shortcutHint.getFont().deriveFont(10f));
+        shortcutHint.setForeground(new Color(0x98, 0xA2, 0xB3));
+        actionBar.add(imageButton, BorderLayout.WEST);
+        actionBar.add(shortcutHint, BorderLayout.CENTER);
+        actionBar.add(sendButton, BorderLayout.EAST);
+
+        composerCard.add(imagePreviewPanel, BorderLayout.NORTH);
+        composerCard.add(inputScroll, BorderLayout.CENTER);
+        composerCard.add(actionBar, BorderLayout.SOUTH);
 
         // 输入包装
         JPanel inputWrapper = new JPanel(new BorderLayout());
-        inputWrapper.add(imagePreviewPanel, BorderLayout.NORTH);
-        inputWrapper.add(inputRow, BorderLayout.CENTER);
+        inputWrapper.setBackground(UiTheme.CANVAS);
+        inputWrapper.setBorder(new EmptyBorder(10, 20, 4, 20));
+        inputWrapper.add(composerCard, BorderLayout.CENTER);
 
         // 底部面板
         JPanel bottomPanel = new JPanel(new BorderLayout());
-        bottomPanel.add(statusLabel, BorderLayout.NORTH);
+        bottomPanel.setBackground(UiTheme.CANVAS);
         bottomPanel.add(inputWrapper, BorderLayout.CENTER);
+        bottomPanel.add(statusLabel, BorderLayout.SOUTH);
 
         // 右侧整体
         JPanel rightPanel = new JPanel(new BorderLayout());
+        rightPanel.setBackground(UiTheme.CANVAS);
+        JPanel chatHeader = new JPanel(new BorderLayout());
+        chatHeader.setBackground(Color.WHITE);
+        chatHeader.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UiTheme.BORDER),
+                new EmptyBorder(12, 20, 12, 20)));
+        JLabel chatTitle = new JLabel("对话");
+        chatTitle.setFont(chatTitle.getFont().deriveFont(Font.BOLD, 16f));
+        chatTitle.setForeground(UiTheme.TEXT);
+        JLabel chatSubtitle = new JLabel("智能助手 · MCP 工具增强");
+        chatSubtitle.setFont(chatSubtitle.getFont().deriveFont(11f));
+        chatSubtitle.setForeground(UiTheme.MUTED);
+        JPanel titleStack = new JPanel();
+        titleStack.setOpaque(false);
+        titleStack.setLayout(new BoxLayout(titleStack, BoxLayout.Y_AXIS));
+        titleStack.add(chatTitle);
+        titleStack.add(chatSubtitle);
+        chatHeader.add(titleStack, BorderLayout.WEST);
+        rightPanel.add(chatHeader, BorderLayout.NORTH);
         rightPanel.add(chatJfxPanel, BorderLayout.CENTER);
         rightPanel.add(bottomPanel, BorderLayout.SOUTH);
 
         return rightPanel;
-    }
-
-    /**
-     * 刷新系统提示词下拉列表选项。
-     */
-    private void refreshSystemPromptCombo() {
-        if (systemPromptCombo == null) return;
-        String current = (String) systemPromptCombo.getSelectedItem();
-        systemPromptCombo.removeAllItems();
-        systemPromptCombo.addItem("无");
-        for (SystemPromptConfig sp : config.getSystemPrompts()) {
-            systemPromptCombo.addItem(sp.getName());
-        }
-        if (current != null) {
-            systemPromptCombo.setSelectedItem(current);
-        } else {
-            systemPromptCombo.setSelectedItem("无");
-        }
-    }
-
-    /**
-     * 根据当前会话状态更新系统提示词选择器。
-     */
-    private void updateSystemPromptComboState() {
-        if (systemPromptCombo == null || currentSession == null) return;
-        boolean hasUserMsg = currentSession.getMessages().stream()
-                .anyMatch(m -> m.getRole() == MessageRole.USER);
-        systemPromptCombo.setEnabled(!hasUserMsg);
-
-        String sp = currentSession.getSystemPrompt();
-        if (sp != null && !sp.isEmpty()) {
-            for (SystemPromptConfig spc : config.getSystemPrompts()) {
-                if (spc.getPrompt().equals(sp)) {
-                    systemPromptCombo.setSelectedItem(spc.getName());
-                    return;
-                }
-            }
-            systemPromptCombo.setSelectedItem("无");
-        } else {
-            systemPromptCombo.setSelectedItem("无");
-        }
     }
 
     /**
@@ -619,14 +616,9 @@ public class MainWindow {
         currentSession = new Session("新会话");
         sessionListView.clearSelection();
         refreshChat();
-        if (systemPromptCombo != null) {
-            systemPromptCombo.setSelectedItem("默认助手");
-            systemPromptCombo.setEnabled(true);
-        }
         currentSession.setSystemPrompt(getBuiltinPromptContent());
 
-        appendSystemMessage("欢迎使用 JavaAgent!").setSendToLlm(false);
-        appendSystemMessage("Type your request at the bottom and click Send to start.").setSendToLlm(false);
+        appendSystemMessage("已准备就绪 · 在下方输入任务开始对话").setSendToLlm(false);
     }
 
     private boolean hasUserOrAgentMessage(Session session) {
@@ -687,7 +679,6 @@ public class MainWindow {
     private void switchSession(int index) {
         currentSession = sessions.get(index);
         refreshChat();
-        updateSystemPromptComboState();
     }
 
     /**
@@ -696,11 +687,13 @@ public class MainWindow {
     private void refreshChat() {
         StringBuilder html = new StringBuilder("""
                 <!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+                * { box-sizing: border-box; }
                 body {
                   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
-                  font-size: 15px; margin: 12px; line-height: 1.65; color: #1a1a1a;
+                  font-size: 15px; margin: 0 auto; padding: 28px 34px 56px; line-height: 1.68;
+                  color: #1d242f; background: #f8f9fc; max-width: 980px;
                 }
-                h1 { font-size: 1.4em; font-weight: 700; margin: 16px 0 8px; border-bottom: 1px solid #e8e8e8; padding-bottom: 6px; }
+                h1 { font-size: 1.4em; font-weight: 700; margin: 16px 0 8px; border-bottom: 1px solid #e4e7ec; padding-bottom: 6px; }
                 h2 { font-size: 1.25em; font-weight: 700; margin: 14px 0 6px; }
                 h3 { font-size: 1.1em; font-weight: 700; margin: 12px 0 6px; }
                 h4 { font-size: 1.05em; font-weight: 700; margin: 10px 0 4px; }
@@ -711,12 +704,12 @@ public class MainWindow {
                 a:hover { text-decoration: underline; }
                 pre {
                   font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-                  font-size: 13px; background: #f6f8fa; padding: 12px; border-radius: 6px;
+                  font-size: 13px; background: #161b26; color: #e6edf3; padding: 14px 16px; border-radius: 10px;
                   margin: 8px 0; overflow-x: auto; line-height: 1.5;
                 }
                 code {
                   font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-                  font-size: 0.9em; background: #f0f0f0; padding: 2px 6px; border-radius: 4px;
+                  font-size: 0.9em; background: #f0f1f5; color: #4148a5; padding: 2px 6px; border-radius: 5px;
                 }
                 pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
                 blockquote {
@@ -730,14 +723,32 @@ public class MainWindow {
                 hr { border: none; border-top: 1px solid #d0d7de; margin: 16px 0; }
                 strong { font-weight: 600; }
                 img.emoji { height: 1.2em; width: 1.2em; margin: 0 0.05em 0 0.1em; vertical-align: -0.2em; }
+                .message { margin: 0 0 18px; animation: rise .18s ease-out; }
+                .message-head { display:flex; align-items:center; gap:8px; margin-bottom:7px; color:#667085; font-size:12px; font-weight:600; }
+                .avatar { width:25px; height:25px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; color:#fff; font-size:11px; font-weight:700; }
+                .user-message { width:fit-content; max-width:78%; margin-left:auto; }
+                .user-message .message-head { justify-content:flex-end; }
+                .user-message .avatar { background:linear-gradient(135deg,#6d6df0,#4b4bc9); order:2; }
+                .user-bubble { background:linear-gradient(135deg,#6262e9,#5151d6); color:#fff; padding:11px 15px; border-radius:16px 5px 16px 16px; box-shadow:0 5px 14px rgba(72,72,190,.15); white-space:pre-wrap; }
+                .agent-message { background:#fff; padding:15px 18px; border:1px solid #e7e9ef; border-radius:15px; box-shadow:0 3px 12px rgba(16,24,40,.045); }
+                .agent-message .avatar { background:linear-gradient(135deg,#20b486,#148567); }
+                .agent-content > :first-child { margin-top:0; }
+                .agent-content > :last-child { margin-bottom:0; }
+                .system-message { text-align:center; margin:4px 0 20px; }
+                .system-pill { display:inline-block; color:#667085; font-size:12px; background:#eef0f6; padding:6px 13px; border-radius:999px; }
+                .image-grid { display:flex; flex-wrap:wrap; gap:7px; margin-top:9px; }
+                .image-grid img { width:96px; height:96px; object-fit:cover; border-radius:10px; border:2px solid rgba(255,255,255,.65); }
+                .reasoning-box { margin:8px 0 10px; background:#fffbeb; padding:9px 11px; border:1px solid #fde7a5; font-size:12px; color:#7b6b40; border-radius:9px; white-space:pre-wrap; }
+                .tool-box { margin-top:7px; padding:9px 11px; font-size:12px; color:#475467; border-radius:9px; background:#f6f8fa; border:1px solid #e4e7ec; }
                 .reasoning-link, .tool-link { cursor: pointer; text-decoration: none; }
                 .reasoning-link:hover { text-decoration: underline; }
                 .tool-link:hover { text-decoration: underline; }
                 #scroll-btn { position:fixed; right:16px; bottom:16px; width:36px; height:36px;
-                  background:#4caf50; color:#fff; border-radius:50%; display:none;
+                  background:#5b5be8; color:#fff; border-radius:50%; display:none;
                   align-items:center; justify-content:center; cursor:pointer;
                   font-size:18px; box-shadow:0 2px 8px rgba(0,0,0,.2); z-index:99; }
-                #scroll-btn:hover { background:#388e3c; }
+                #scroll-btn:hover { background:#4949d1; }
+                @keyframes rise { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
                 </style></head><body>
                 <div id="scroll-btn" onclick="scrollToBottom()">&#9660;</div>""");
         List<Message> msgs = currentSession != null ? currentSession.getMessages() : List.of();
@@ -826,8 +837,9 @@ public class MainWindow {
 
         ModelConfig modelConfig = config.getActiveModelConfig();
         List<ChatMessage> chatHistory = new ArrayList<>();
-        if (currentSession.getSystemPrompt() != null && !currentSession.getSystemPrompt().isEmpty()) {
-            chatHistory.add(new ChatMessage("system", currentSession.getSystemPrompt()));
+        String builtinPrompt = getBuiltinPromptContent();
+        if (!builtinPrompt.isEmpty()) {
+            chatHistory.add(new ChatMessage("system", builtinPrompt));
         }
         currentSession.getMessages().stream()
                 .filter(Message::isSendToLlm)
@@ -994,25 +1006,25 @@ public class MainWindow {
         return switch (msg.getRole()) {
             case USER -> buildUserMessageHtml(msg, timeStr);
             case AGENT -> buildAgentMessageHtml(msg, timeStr, index);
-            case SYSTEM -> "<div style='margin-bottom:4px; text-align:center;'>"
-                    + "<span style='color:gray;font-size:11px;background:#fafafa;padding:3px 10px;border-radius:12px;'>"
+            case SYSTEM -> "<div class='system-message'>"
+                    + "<span class='system-pill'>"
                     + EmojiUtils.replaceEmojiInText(escapeHtml(msg.getContent())) + "</span></div>";
         };
     }
 
     private String buildUserMessageHtml(Message msg, String timeStr) {
         StringBuilder html = new StringBuilder();
-        html.append("<div style='margin-bottom:4px; background:#e8f4fd; padding:6px; border-radius:6px; border-left:4px solid #2196f3;'>");
-        html.append("<div style='color:rgb(0,100,200);font-size:13px;font-weight:600;margin-bottom:2px;'>[")
-                .append(timeStr).append("] User</div>");
-        html.append("<div style='color:#333;font-size:15px;'>").append(EmojiUtils.replaceEmojiInText(escapeHtml(msg.getContent()))).append("</div>");
+        html.append("<div class='message user-message'>");
+        html.append("<div class='message-head'><span>").append(timeStr)
+                .append("</span><span class='avatar'>YOU</span></div>");
+        html.append("<div class='user-bubble'>").append(EmojiUtils.replaceEmojiInText(escapeHtml(msg.getContent()))).append("</div>");
         if (msg.getImagePaths() != null && !msg.getImagePaths().isEmpty()) {
-            html.append("<div style='margin-top:4px;'>");
+            html.append("<div class='image-grid'>");
             for (String imgPath : msg.getImagePaths()) {
                 String url = pathToFileUrl(imgPath);
                 html.append("<a href='#' onclick='bridge.onFileLink(\"").append(escapeHtml(url)).append("\")'>")
                         .append("<img src='").append(url)
-                        .append("' width='80' height='80' style='object-fit:cover;border-radius:4px;margin-right:4px;'></a>");
+                        .append("'></a>");
             }
             html.append("</div>");
         }
@@ -1024,9 +1036,9 @@ public class MainWindow {
         StringBuilder agentHtml = new StringBuilder();
         boolean isStreaming = msg == currentStreamingMessage;
         agentHtml.append("<div ").append(isStreaming ? "id=\"streaming-msg\" " : "")
-                .append("style='margin-bottom:4px; background:#f5f5f5; padding:6px; border-radius:6px; border-left:4px solid #4caf50;'>");
-        agentHtml.append("<div style='color:rgb(0,150,0);font-size:13px;font-weight:600;margin-bottom:2px;'>[")
-                .append(timeStr).append("] Agent</div>");
+                .append("class='message agent-message'>");
+        agentHtml.append("<div class='message-head'><span class='avatar'>AI</span><span>JavaAgent · ")
+                .append(timeStr).append("</span></div>");
 
         if (msg.getReasoningContent() != null && !msg.getReasoningContent().isEmpty()) {
             boolean expanded = expandedReasoningIndices.contains(index);
@@ -1035,7 +1047,7 @@ public class MainWindow {
             agentHtml.append("<span class='reasoning-link' onclick='bridge.onToggleReasoning(")
                     .append(index).append(")' style='font-size:12px; color:#b0a000;'>思考过无").append(arrow).append("</span>");
             if (expanded) {
-                agentHtml.append("<div style='margin-top:2px; background:#fffef2; padding:4px 8px; border-left:3px solid #ffc107; font-size:12px; color:#888; border-radius:4px;'>");
+                agentHtml.append("<div class='reasoning-box'>");
                 agentHtml.append(EmojiUtils.replaceEmojiInText(escapeHtml(msg.getReasoningContent())));
                 agentHtml.append("</div>");
             }
@@ -1048,16 +1060,13 @@ public class MainWindow {
                 String key = index + "_" + ti;
                 boolean expanded = expandedToolCallKeys.contains(key);
                 String borderColor = tc.isError() ? "#e53935" : "#43a047";
-                String bgColor = tc.isError() ? "#fff5f5" : "#f1f8e9";
                 String arrow = expanded ? "\u25BC" : "\u25B6";
                 agentHtml.append("<div style='margin-top:2px; margin-bottom:4px;'>");
                 agentHtml.append("<span class='tool-link' onclick='bridge.onToggleTool(\"").append(key)
                         .append("\")' style='font-size:12px; color:").append(borderColor).append(";'>");
                 agentHtml.append("\uD83D\uDD27 ").append(escapeHtml(tc.getToolName())).append(" ").append(arrow).append("</span>");
                 if (expanded) {
-                    agentHtml.append("<div style='margin-top:2px; background:").append(bgColor)
-                            .append("; padding:4px 8px; border-left:3px solid ").append(borderColor)
-                            .append("; font-size:12px; color:#555; border-radius:4px;'>");
+                    agentHtml.append("<div class='tool-box' style='border-left:3px solid ").append(borderColor).append(";'>");
                     agentHtml.append("<div style='color:#888;'>参数: <code>")
                             .append(EmojiUtils.replaceEmojiInText(escapeHtml(tc.getArgs()))).append("</code></div>");
                     agentHtml.append("<div style='margin-top:2px; white-space:pre-wrap;'>")
@@ -1069,7 +1078,7 @@ public class MainWindow {
         }
 
         String rendered = EmojiUtils.replaceEmojiInText(markdownToHtml(msg.getContent()));
-        agentHtml.append("<div style='color:#333;font-size:15px;'>").append(rendered).append("</div>");
+        agentHtml.append("<div class='agent-content'>").append(rendered).append("</div>");
         agentHtml.append("</div>");
         return agentHtml.toString();
     }
@@ -1170,9 +1179,7 @@ public class MainWindow {
         if (saved) {
             config = Config.load();
             refreshModelCombo();
-            refreshSystemPromptCombo();
-            updateSystemPromptComboState();
-            updateStatusLabel();
+            refreshMcpConnection();
         }
     }
 
@@ -1188,25 +1195,15 @@ public class MainWindow {
     }
 
     /**
-     * 显示系统提示词管理对话框。
-     */
-    private void showSystemPromptDialog() {
-        boolean saved = new SystemPromptDialog(config, mainFrame).showDialog();
-        if (saved) {
-            config = Config.load();
-            refreshSystemPromptCombo();
-            updateSystemPromptComboState();
-        }
-    }
-
-    /**
      * 刷新 MCP 连接。
      */
     private void refreshMcpConnection() {
         if (mcpClientManager != null) {
             mcpClientManager.disconnectAll();
-            mcpClientManager.connectAll(config.getMcpServers());
         }
+        mcpClientManager = new McpClientManager(config.getWorkspace());
+        agent.setMcpClientManager(mcpClientManager);
+        mcpClientManager.connectAll(config.getMcpServers());
         updateStatusLabel();
     }
 
@@ -1239,13 +1236,8 @@ public class MainWindow {
             currentSession = new Session("新会话");
             sessionListView.clearSelection();
             refreshChat();
-            if (systemPromptCombo != null) {
-                systemPromptCombo.setSelectedItem("默认助手");
-                systemPromptCombo.setEnabled(true);
-            }
             currentSession.setSystemPrompt(getBuiltinPromptContent());
-            appendSystemMessage("欢迎使用 JavaAgent!").setSendToLlm(false);
-            appendSystemMessage("Type your request at the bottom and click Send to start.").setSendToLlm(false);
+            appendSystemMessage("已准备就绪 · 在下方输入任务开始对话").setSendToLlm(false);
         } else {
             int curIdx = sessions.indexOf(currentSession);
             if (curIdx >= 0) {
@@ -1301,6 +1293,7 @@ public class MainWindow {
      */
     private JPanel createThumbnailPanel(File file) {
         JPanel box = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 2));
+        box.setOpaque(false);
         try {
             BufferedImage bi = ImageIO.read(file);
             if (bi != null) {
@@ -1315,6 +1308,9 @@ public class MainWindow {
         removeBtn.setFont(removeBtn.getFont().deriveFont(Font.BOLD, 10f));
         removeBtn.setFocusable(false);
         removeBtn.setMargin(new Insets(0, 2, 0, 2));
+        removeBtn.putClientProperty("FlatLaf.style",
+                "background: #F2F4F7; foreground: #667085; hoverBackground: #FEE4E2; "
+                        + "hoverForeground: #D92D20; borderWidth: 0; focusWidth: 0; arc: 999");
         removeBtn.addActionListener(ev -> {
             pendingImages.remove(file);
             refreshImagePreview();
@@ -1488,9 +1484,11 @@ public class MainWindow {
 
         SessionCellRenderer() {
             setLayout(new BorderLayout(4, 0));
-            setBorder(new EmptyBorder(4, 8, 4, 4));
+            setBorder(new EmptyBorder(6, 10, 6, 8));
             add(nameLabel, BorderLayout.CENTER);
             add(menuLabel, BorderLayout.EAST);
+            nameLabel.setFont(nameLabel.getFont().deriveFont(13f));
+            nameLabel.setForeground(UiTheme.TEXT);
             menuLabel.setFont(menuLabel.getFont().deriveFont(Font.BOLD, 16f));
             menuLabel.setForeground(new Color(0x78, 0x78, 0x78));
 
@@ -1512,11 +1510,16 @@ public class MainWindow {
                                                       String value, int index, boolean selected, boolean cellHasFocus) {
             nameLabel.setText(value);
             if (selected) {
-                setBackground(new Color(0xD0, 0xD0, 0xD0));
+                setBackground(new Color(0xE9, 0xE9, 0xFC));
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 3, 0, 0, UiTheme.ACCENT),
+                        new EmptyBorder(6, 7, 6, 8)));
             } else if (cellHasFocus) {
-                setBackground(new Color(0xE8, 0xE8, 0xE8));
+                setBackground(new Color(0xEE, 0xF0, 0xF5));
+                setBorder(new EmptyBorder(6, 10, 6, 8));
             } else {
-                setBackground(Color.WHITE);
+                setBackground(UiTheme.SIDEBAR);
+                setBorder(new EmptyBorder(6, 10, 6, 8));
             }
             setOpaque(true);
             return this;

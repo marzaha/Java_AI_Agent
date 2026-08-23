@@ -31,6 +31,8 @@ import com.dakin.java_agent.agent.provider.OpenAiProvider;
 import com.dakin.java_agent.chat.ChatMessage;
 import com.dakin.java_agent.config.ModelConfig;
 import com.dakin.java_agent.config.Protocol;
+import com.dakin.java_agent.config.EndpointResolver;
+import com.dakin.java_agent.config.SecretResolver;
 import com.dakin.java_agent.mcp.McpClientManager;
 import com.dakin.java_agent.mcp.McpTool;
 import com.dakin.java_agent.util.JsonUtils;
@@ -123,22 +125,17 @@ public class Agent {
     }
 
     private String buildEndpoint(String baseUrl, Protocol protocol) {
-        String endpoint = baseUrl.trim();
-        if (!endpoint.endsWith("/")) {
-            endpoint += "/";
-        }
-        if (!endpoint.contains("/v1/") && !endpoint.endsWith("/v1")) {
-            endpoint += "v1/";
-        }
-        endpoint += (protocol == Protocol.OPENAI) ? "chat/completions" : "messages";
-        return endpoint;
+        return EndpointResolver.resolve(baseUrl, protocol);
     }
 
     private Request buildRequest(String endpoint, ObjectNode body, LlmProvider provider, ModelConfig modelConfig) {
         Request.Builder builder = new Request.Builder()
                 .url(endpoint)
-                .header(provider.authHeaderName(), provider.authHeaderValue(modelConfig.getApiKey()))
                 .header("Content-Type", "application/json");
+        String apiKey = SecretResolver.resolve(modelConfig.getApiKey());
+        if (!apiKey.isBlank()) {
+            builder.header(provider.authHeaderName(), provider.authHeaderValue(apiKey));
+        }
         provider.extraHeaders().forEach(builder::header);
         builder.post(RequestBody.create(body.toString(), MediaType.get("application/json; charset=utf-8")));
         return builder.build();

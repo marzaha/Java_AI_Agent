@@ -14,6 +14,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 import com.dakin.java_agent.gui.MainWindow;
+import com.dakin.java_agent.gui.UiTheme;
 import com.formdev.flatlaf.FlatLightLaf;
 
 /**
@@ -26,6 +27,7 @@ public class Main {
         try {
            // UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             UIManager.setLookAndFeel(new FlatLightLaf());
+            UiTheme.install();
         } catch (Exception ignored) {
 
         }
@@ -34,16 +36,17 @@ public class Main {
             // 启动页 (JWindow, 无边框)
             JWindow splash = new JWindow();
             JPanel splashPanel = new JPanel(new BorderLayout());
-            splashPanel.setBackground(new Color(0xF5, 0xF5, 0xF5));
-            splashPanel.setBorder(BorderFactory.createLineBorder(new Color(0xB0, 0xB0, 0xB0)));
+            splashPanel.setBackground(Color.WHITE);
+            splashPanel.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
 
             JLabel titleLabel = new JLabel("JavaAgent", SwingConstants.CENTER);
-            titleLabel.setFont(new Font("SansSerif", Font.BOLD, 28));
+            titleLabel.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 30));
+            titleLabel.setForeground(UiTheme.TEXT);
             splashPanel.add(titleLabel, BorderLayout.CENTER);
 
             JLabel statusLabel = new JLabel("正在启动...", SwingConstants.CENTER);
             statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 14));
-            statusLabel.setForeground(Color.GRAY);
+            statusLabel.setForeground(UiTheme.MUTED);
             splashPanel.add(statusLabel, BorderLayout.SOUTH);
 
             splash.setContentPane(splashPanel);
@@ -57,7 +60,7 @@ public class Main {
                 mainWindow.initializeMcp();
                 SwingUtilities.invokeLater(() -> {
                     splash.dispose();
-                    JFrame mainFrame = new JFrame("JavaAgent");
+                    JFrame mainFrame = new JFrame("JavaAgent · 通用 Agent 客户端");
                     mainWindow.show(mainFrame);
                 });
             }, "mcp-init").start();
