@@ -70,6 +70,7 @@ import javax.swing.JTextArea;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.ListSelectionEvent;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -114,6 +115,7 @@ public class MainWindow {
     private JTextArea inputField;
     private JButton sendButton;
     private JButton imageButton;
+    private JButton workspaceButton;
     private JComboBox<String> modelCombo;
     private JLabel statusLabel;
     private McpClientManager mcpClientManager;
@@ -301,28 +303,6 @@ public class MainWindow {
         // 右键菜单
         sessionListView.setComponentPopupMenu(createSessionContextMenu());
 
-        // ── 模型选择 ──
-        JLabel modelLabel = new JLabel("模型");
-        modelLabel.setFont(modelLabel.getFont().deriveFont(Font.BOLD, 11f));
-        modelLabel.setForeground(UiTheme.MUTED);
-        modelCombo = new JComboBox<>();
-        modelCombo.addActionListener(e -> {
-            String selected = (String) modelCombo.getSelectedItem();
-            if (selected != null) {
-                config.setActiveModel(selected);
-                try {
-                    config.save();
-                } catch (Exception ex) {
-                }
-                updateStatusLabel();
-            }
-        });
-
-        JPanel modelBox = new JPanel();
-        modelBox.setLayout(new BoxLayout(modelBox, BoxLayout.Y_AXIS));
-        modelBox.add(modelLabel);
-        modelBox.add(modelCombo);
-
         // ── 新建会话 ──
         JButton newSessionBtn = new JButton("+ 新建会话");
         UiTheme.primary(newSessionBtn);
@@ -339,15 +319,12 @@ public class MainWindow {
         JPanel topBar = new JPanel();
         topBar.setLayout(new BoxLayout(topBar, BoxLayout.Y_AXIS));
         topBar.setBackground(UiTheme.SIDEBAR);
-        modelBox.setBackground(UiTheme.SIDEBAR);
         topBar.setBorder(new EmptyBorder(16, 14, 6, 14));
         JLabel brand = new JLabel("◆  JavaAgent");
         brand.setFont(brand.getFont().deriveFont(Font.BOLD, 19f));
         brand.setForeground(UiTheme.TEXT);
         topBar.add(brand);
         topBar.add(Box.createVerticalStrut(18));
-        topBar.add(modelBox);
-        topBar.add(Box.createVerticalStrut(14));
         topBar.add(newSessionBtn);
         topBar.add(title);
 
@@ -507,6 +484,30 @@ public class MainWindow {
         imageButton.setFocusable(false);
         imageButton.addActionListener(e -> chooseImages());
 
+        // 模型选择放在输入器工具栏中，便于随时切换。
+        modelCombo = new JComboBox<>();
+        modelCombo.setToolTipText("选择本次对话使用的模型");
+        modelCombo.setPreferredSize(new Dimension(168, 32));
+        modelCombo.putClientProperty("FlatLaf.style", "arc: 10; focusWidth: 0");
+        modelCombo.addActionListener(e -> {
+            String selected = (String) modelCombo.getSelectedItem();
+            if (selected != null) {
+                config.setActiveModel(selected);
+                try {
+                    config.save();
+                } catch (Exception ex) {
+                }
+                updateStatusLabel();
+            }
+        });
+
+        workspaceButton = new JButton();
+        workspaceButton.setPreferredSize(new Dimension(166, 32));
+        workspaceButton.setFocusable(false);
+        UiTheme.subtle(workspaceButton);
+        updateWorkspaceButton();
+        workspaceButton.addActionListener(e -> chooseAgentWorkspace());
+
         // 状态标。
         statusLabel = new JLabel("当前模型: (未设置)");
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.PLAIN, 11f));
@@ -537,7 +538,12 @@ public class MainWindow {
         JLabel shortcutHint = new JLabel("Enter 发送  ·  Shift + Enter 换行");
         shortcutHint.setFont(shortcutHint.getFont().deriveFont(10f));
         shortcutHint.setForeground(new Color(0x98, 0xA2, 0xB3));
-        actionBar.add(imageButton, BorderLayout.WEST);
+        JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        leftActions.setOpaque(false);
+        leftActions.add(modelCombo);
+        leftActions.add(workspaceButton);
+        leftActions.add(imageButton);
+        actionBar.add(leftActions, BorderLayout.WEST);
         actionBar.add(shortcutHint, BorderLayout.CENTER);
         actionBar.add(sendButton, BorderLayout.EAST);
 
@@ -560,24 +566,6 @@ public class MainWindow {
         // 右侧整体
         JPanel rightPanel = new JPanel(new BorderLayout());
         rightPanel.setBackground(UiTheme.CANVAS);
-        JPanel chatHeader = new JPanel(new BorderLayout());
-        chatHeader.setBackground(Color.WHITE);
-        chatHeader.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UiTheme.BORDER),
-                new EmptyBorder(12, 20, 12, 20)));
-        JLabel chatTitle = new JLabel("对话");
-        chatTitle.setFont(chatTitle.getFont().deriveFont(Font.BOLD, 16f));
-        chatTitle.setForeground(UiTheme.TEXT);
-        JLabel chatSubtitle = new JLabel("智能助手 · MCP 工具增强");
-        chatSubtitle.setFont(chatSubtitle.getFont().deriveFont(11f));
-        chatSubtitle.setForeground(UiTheme.MUTED);
-        JPanel titleStack = new JPanel();
-        titleStack.setOpaque(false);
-        titleStack.setLayout(new BoxLayout(titleStack, BoxLayout.Y_AXIS));
-        titleStack.add(chatTitle);
-        titleStack.add(chatSubtitle);
-        chatHeader.add(titleStack, BorderLayout.WEST);
-        rightPanel.add(chatHeader, BorderLayout.NORTH);
         rightPanel.add(chatJfxPanel, BorderLayout.CENTER);
         rightPanel.add(bottomPanel, BorderLayout.SOUTH);
 
@@ -1249,6 +1237,80 @@ public class MainWindow {
                 }
             }
         }
+    }
+
+    private void updateWorkspaceButton() {
+        if (workspaceButton == null) return;
+        try {
+            Path workspace = Paths.get(config.getWorkspace()).toAbsolutePath().normalize();
+            Path fileName = workspace.getFileName();
+            String name = fileName != null ? fileName.toString() : workspace.toString();
+            if (name.length() > 16) {
+                name = name.substring(0, 15) + "…";
+            }
+            workspaceButton.setText("工作区 · " + name);
+            workspaceButton.setToolTipText("切换 Agent 工作区：" + workspace);
+        } catch (Exception e) {
+            workspaceButton.setText("选择工作区");
+            workspaceButton.setToolTipText("选择 Agent 文件工具的工作目录");
+        }
+    }
+
+    private void chooseAgentWorkspace() {
+        if (isWaiting) {
+            JOptionPane.showMessageDialog(mainFrame, "请先等待当前任务完成或中止任务。",
+                    "无法切换工作区", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        Path currentPath = Paths.get(config.getWorkspace()).toAbsolutePath().normalize();
+        JFileChooser chooser = new JFileChooser(Files.isDirectory(currentPath) ? currentPath.toFile() : null);
+        chooser.setDialogTitle("选择 Agent 工作区");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setAcceptAllFileFilterUsed(false);
+        if (chooser.showOpenDialog(mainFrame) != JFileChooser.APPROVE_OPTION) return;
+
+        Path selected = chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
+        if (selected.equals(currentPath)) return;
+        String previous = config.getWorkspace();
+        config.setWorkspace(selected.toString());
+        try {
+            config.save();
+        } catch (IOException e) {
+            config.setWorkspace(previous);
+            JOptionPane.showMessageDialog(mainFrame, "工作区保存失败: " + e.getMessage(),
+                    "错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        updateWorkspaceButton();
+        workspaceButton.setEnabled(false);
+        statusLabel.setText("正在切换工作区并重连 MCP…");
+        new SwingWorker<McpClientManager, Void>() {
+            @Override
+            protected McpClientManager doInBackground() {
+                if (mcpClientManager != null) {
+                    mcpClientManager.disconnectAll();
+                }
+                McpClientManager next = new McpClientManager(config.getWorkspace());
+                next.connectAll(config.getMcpServers());
+                return next;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    mcpClientManager = get();
+                    agent.setMcpClientManager(mcpClientManager);
+                    updateStatusLabel();
+                } catch (Exception e) {
+                    JOptionPane.showMessageDialog(mainFrame, "MCP 重连失败: " + e.getMessage(),
+                            "错误", JOptionPane.ERROR_MESSAGE);
+                    updateStatusLabel();
+                } finally {
+                    workspaceButton.setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     /**
